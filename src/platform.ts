@@ -9,6 +9,8 @@ import type {
 } from 'homebridge'
 import { LightAccessory } from './accessories/light.js'
 import { DeviceAccessory, deviceRoutes } from './accessories/device.js'
+import { ELEVATOR_NAME, ElevatorAccessory } from './accessories/elevator.js'
+import { HiotElevatorClient, type HiotCredentials } from './hiot-elevator-client.js'
 import { type Device, HT, type HTConfig } from './ht.js'
 import { Err, None, type Option, Some } from './lib/rust.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
@@ -25,6 +27,10 @@ export class HyundaiHTPlatform implements DynamicPlatformPlugin {
   public readonly accessories: Map<string, HTPlatformAccessory> = new Map()
   public readonly discoveredCacheUUIDs: Set<string> = new Set()
   private readonly pollTimers = new Set<NodeJS.Timeout>()
+  private readonly elevatorUUID: string
+  private readonly elevatorCredentials?: HiotCredentials
+  private cachedElevator?: PlatformAccessory
+  private elevator?: ElevatorAccessory
 
   private readonly config: Option<HTConfig>
   public readonly ht: Option<HT>
@@ -39,11 +45,21 @@ export class HyundaiHTPlatform implements DynamicPlatformPlugin {
 
     this.config = this.configureHTConfig(config)
     this.ht = this.config.map((cfg) => new HT(this.log, cfg))
+    this.elevatorUUID = api.hap.uuid.generate(`${PLUGIN_NAME}:hiot:ELV`)
+    if (config.hiotElevatorEnabled === true) {
+      const { hiotUserId, hiotPassword } = config
+      if (typeof hiotUserId === 'string' && hiotUserId.trim() && typeof hiotPassword === 'string' && hiotPassword) {
+        this.elevatorCredentials = { userid: hiotUserId.trim(), password: hiotPassword }
+      } else {
+        this.log.warn('Hi-oT elevator is enabled but the Hi-oT account ID or password is missing')
+      }
+    }
 
     this.log.debug('Finished initializing platform:', config.name)
 
     this.api.on('didFinishLaunching', async () => {
       log.debug('Executed didFinishLaunching callback')
+      this.setupElevator()
       await this.discoverDevices()
     })
     this.api.on('shutdown', () => {
@@ -51,6 +67,7 @@ export class HyundaiHTPlatform implements DynamicPlatformPlugin {
         clearInterval(timer)
       }
       this.pollTimers.clear()
+      this.elevator?.dispose()
     })
   }
 
@@ -67,8 +84,33 @@ export class HyundaiHTPlatform implements DynamicPlatformPlugin {
   }
 
   configureAccessory(accessory: PlatformAccessory): void {
+    if (accessory.UUID === this.elevatorUUID) {
+      this.cachedElevator = accessory
+      return
+    }
     this.log.info('Loading accessory from cache:', accessory.displayName)
     this.accessories.set(accessory.UUID, accessory as HTPlatformAccessory) // FIXME: Do not use `as` here
+  }
+
+  private setupElevator(): void {
+    if (!this.elevatorCredentials) {
+      if (this.cachedElevator) {
+        this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [this.cachedElevator])
+        this.cachedElevator = undefined
+      }
+      return
+    }
+    const accessory = this.cachedElevator ?? new this.api.platformAccessory(ELEVATOR_NAME, this.elevatorUUID)
+    this.elevator = new ElevatorAccessory(
+      this.api,
+      this.log,
+      accessory,
+      new HiotElevatorClient(this.elevatorCredentials),
+    )
+    if (!this.cachedElevator) {
+      this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
+      this.cachedElevator = accessory
+    }
   }
 
   async discoverDevices(): Promise<void> {

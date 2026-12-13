@@ -32,6 +32,33 @@ This is a [Homebridge](https://homebridge.io) plugin that allows you to control 
 4. Restart Homebridge.
 5. Now you can control your Hyundai HT devices from HomeKit.
 
+### Optional elevator call
+
+Enable **Hi-oT Elevator Call** in the plugin settings and enter the ID and password
+you use in the Hyundai AutoEver Hi-oT app. Save and restart Homebridge. The
+**엘리베이터 호출** switch appears in the same bridge as the other Hyundai HT
+accessories. If `homebridge-hiot-autoever` also exposes an elevator switch,
+disable its separate elevator option to keep a single switch.
+
+Equivalent fields in the existing `HyundaiHT` platform configuration:
+
+```json
+{
+  "hiotElevatorEnabled": true,
+  "hiotUserId": "your-hiot-id",
+  "hiotPassword": "your-hiot-password"
+}
+```
+
+Turning the switch on sends one call request to Hi-oT. The switch resets after
+60 seconds. Turning it off early changes the displayed state and the cooldown
+still applies. Hi-oT acknowledges the request without reporting the elevator's
+arrival or whether the wallpad will play a voice announcement.
+
+The elevator path follows the
+[homebridge-hiot-autoever 2.0.0 implementation](https://github.com/ywkim/homebridge-hiot-autoever/blob/e3ba022c3e9b373ce60674d16dc318ef63bcf4d9/src/api/client.ts).
+It uses a separate Hi-oT session and the empty `POST /hiot-web/homenet/execallelevator`.
+
 ## Supported Devices
 
 | Device                        | Apple Home                                                               |
@@ -46,11 +73,11 @@ This is a [Homebridge](https://homebridge.io) plugin that allows you to control 
 | Wall socket                   | On and off                                                               |
 | Curtain                       | Fully open and fully close                                               |
 | Cooktop and induction hob     | Power status and remote shutoff                                          |
+| Elevator call                 | Opt-in Hi-oT call switch                                                 |
 
 The plugin publishes devices that the approved household exposes through HT HomeService.
 The multi-switch controls the lighting circuits assigned to it. Releasing all-lights-out can
-restore lighting depending on the installation. Elevator calling requires a verified HT
-HomeService command for the installation.
+restore lighting depending on the installation.
 
 The additional mappings use the commands exposed by the
 [HT HomeService web app](https://www2.hthomeservice.com/) and were cross-checked with
@@ -84,7 +111,7 @@ Writes use `PUT /proxy/ctoc/{category}/{id}` with a `commandList`.
 | `cooktops`     | `power=off`                                                                 | Supported                                                         |
 | `inductions`   | `power=off`                                                                 | Supported                                                         |
 | `curtains`     | `openclose`                                                                 | Supported                                                         |
-| Elevator       | No request identified in the inspected web client                           | Unmapped                                                          |
+| Elevator       | Available through the Hi-oT service                                         | Opt-in via the separate Hi-oT connection                          |
 
 The web app also loops through individual devices for certain bulk actions. This plugin
 exposes individual accessories and the household's `multi_switch` if advertised.

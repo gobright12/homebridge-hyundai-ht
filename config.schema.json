@@ -36,6 +36,25 @@
         "minimum": 5,
         "maximum": 600,
         "required": true
+      },
+      "hiotElevatorEnabled": {
+        "title": "Hi-oT Elevator Call",
+        "description": "Expose the elevator call for your Hyundai AutoEver Hi-oT account",
+        "type": "boolean",
+        "default": false
+      },
+      "hiotUserId": {
+        "title": "Hi-oT Account ID",
+        "description": "Required when Hi-oT Elevator Call is enabled",
+        "type": "string"
+      },
+      "hiotPassword": {
+        "title": "Hi-oT Account Password",
+        "description": "Required when Hi-oT Elevator Call is enabled",
+        "type": "string",
+        "x-schema-form": {
+          "type": "password"
+        }
       }
     }
   }
