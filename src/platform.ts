@@ -8,6 +8,7 @@ import type {
   Service,
 } from 'homebridge'
 import { LightAccessory } from './accessories/light.js'
+import { DeviceAccessory, deviceRoutes } from './accessories/device.js'
 import { type Device, HT, type HTConfig } from './ht.js'
 import { Err, None, type Option, Some } from './lib/rust.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
@@ -23,6 +24,7 @@ export class HyundaiHTPlatform implements DynamicPlatformPlugin {
 
   public readonly accessories: Map<string, HTPlatformAccessory> = new Map()
   public readonly discoveredCacheUUIDs: Set<string> = new Set()
+  private readonly pollTimers = new Set<NodeJS.Timeout>()
 
   private readonly config: Option<HTConfig>
   public readonly ht: Option<HT>
@@ -44,6 +46,16 @@ export class HyundaiHTPlatform implements DynamicPlatformPlugin {
       log.debug('Executed didFinishLaunching callback')
       await this.discoverDevices()
     })
+    this.api.on('shutdown', () => {
+      for (const timer of this.pollTimers) {
+        clearInterval(timer)
+      }
+      this.pollTimers.clear()
+    })
+  }
+
+  pollDevice(refresh: () => void, seconds: number): void {
+    this.pollTimers.add(setInterval(refresh, seconds * 1_000).unref())
   }
 
   configureHTConfig(config: PlatformConfig): Option<HTConfig> {
@@ -75,8 +87,8 @@ export class HyundaiHTPlatform implements DynamicPlatformPlugin {
     }
 
     for (const device of devices.unwrap()) {
-      // TODO: Support more device types
-      if (device.deviceType !== 'light') {
+      if (device.deviceType !== 'light' && !Object.hasOwn(deviceRoutes, device.deviceType)) {
+        this.log.debug(`Unsupported Hyundai HT device type: ${device.deviceType}`)
         continue
       }
 
@@ -84,6 +96,7 @@ export class HyundaiHTPlatform implements DynamicPlatformPlugin {
       const existingAccessory = this.accessories.get(uuid)
 
       if (existingAccessory) {
+        existingAccessory.context.device = device
         this.restoreAccessary(existingAccessory)
       } else {
         this.registerAccessary(device, uuid)
@@ -104,13 +117,21 @@ export class HyundaiHTPlatform implements DynamicPlatformPlugin {
   private registerAccessary(device: Device, uuid: string): void {
     this.log.info('Registering accessory for device:', device.displayName)
     const accessory = this.createAccessary(device, uuid)
-    new LightAccessory(this, this.ht.unwrap(), accessory, this.config.unwrap().deviceStateRefreshInterval)
+    this.attachAccessory(accessory)
     this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
   }
 
   private restoreAccessary(accessary: HTPlatformAccessory): void {
     this.log.info('Restoring existing accessory from cache:', accessary.displayName)
-    new LightAccessory(this, this.ht.unwrap(), accessary, this.config.unwrap().deviceStateRefreshInterval)
+    this.attachAccessory(accessary)
+  }
+  private attachAccessory(accessory: HTPlatformAccessory): void {
+    const interval = this.config.unwrap().deviceStateRefreshInterval
+    if (accessory.context.device.deviceType === 'light') {
+      new LightAccessory(this, this.ht.unwrap(), accessory, interval)
+    } else {
+      new DeviceAccessory(this, this.ht.unwrap(), accessory, interval)
+    }
   }
 
   private removeUnpresentAccessaries(): void {

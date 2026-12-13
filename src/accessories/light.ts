@@ -42,7 +42,7 @@ export class LightAccessory {
 
     this.service.getCharacteristic(this.platform.Characteristic.On).onSet(this.setOn.bind(this))
 
-    setInterval(async () => {
+    this.platform.pollDevice(async () => {
       const isOn = await this.isLightTurnedOn().catch((e: Error) => Err<boolean, Error>(e))
       if (isOn.isErr()) {
         this.platform.log.error(isOn.unwrapErr().message)
@@ -52,7 +52,7 @@ export class LightAccessory {
         this.service.getCharacteristic(this.platform.Characteristic.On).updateValue(it)
         this.platform.log.debug(`Checked ${this.accessory.displayName} is ${it ? 'on' : 'off'}`)
       })
-    }, this.stateRefreshInterval * 1_000)
+    }, this.stateRefreshInterval)
   }
 
   private async setOn(value: CharacteristicValue): Promise<void> {
@@ -79,10 +79,13 @@ export class LightAccessory {
   }
 
   private async setLightPower(state: LightPower): Promise<void> {
-    await this.ht.client.put(`proxy/ctoc/lights/${this.deviceId}`, {
+    const response = await this.ht.client.put(`proxy/ctoc/lights/${this.deviceId}`, {
       json: {
         commandList: [{ command: 'power', value: state }],
       },
     })
+    if (!response.ok) {
+      throw new Error(`Hyundai HT rejected the light command: HTTP ${response.status}`)
+    }
   }
 }

@@ -17,7 +17,10 @@ This is a [Homebridge](https://homebridge.io) plugin that allows you to control 
 2. Install the plugin using `hb-service` command:
 
    ```sh
-   hb-service add homebridge-hyundai-ht
+   npm ci
+   npm run build
+   npm pack
+   hb-service add ./homebridge-hyundai-ht-0.2.2.tgz
    ```
 
 3. Open the Homebridge UI and configure the plugin:
@@ -31,27 +34,77 @@ This is a [Homebridge](https://homebridge.io) plugin that allows you to control 
 
 ## Supported Devices
 
-As my apartment only includes a few Hyundai HT devices, I've only been able to test the plugin with those.
-If you have other supported devices, please open an issue or pull request.
+| Device                        | Apple Home                                                               |
+| ----------------------------- | ------------------------------------------------------------------------ |
+| Light                         | On and off                                                               |
+| Dimming light                 | On and off and brightness scaled to the steps reported by HT HomeService |
+| Ventilator (`fan`)            | On and off and low, medium, and high speed                               |
+| Heating                       | On and off, current temperature and setpoint                             |
+| Air conditioner               | Cooling and off, current temperature and setpoint                        |
+| Gas valve                     | Open/closed status and remote closure                                    |
+| Multi-switch (`multi_switch`) | Activate or release the wallpad's all-lights-out setting                 |
+| Wall socket                   | On and off                                                               |
+| Curtain                       | Fully open and fully close                                               |
+| Cooktop and induction hob     | Power status and remote shutoff                                          |
 
-### Legend
+The plugin publishes devices that the approved household exposes through HT HomeService.
+The multi-switch controls the lighting circuits assigned to it. Releasing all-lights-out can
+restore lighting depending on the installation. Elevator calling requires a verified HT
+HomeService command for the installation.
 
-✅ Supported 🛠 Planned ❌ Not Planned
+The additional mappings use the commands exposed by the
+[HT HomeService web app](https://www2.hthomeservice.com/) and were cross-checked with
+[hthomeservice](https://github.com/lseeker/hthomeservice) and
+[ha-hiot](https://github.com/ddarkr/ha-hiot). They still need verification on a physical
+HDHN-3000.
 
-| Devices         | Status |
-| --------------- | ------ |
-| Light           | ✅     |
-| Heater          | 🛠     |
-| Ventilator      | 🛠     |
-| Gas             | 🛠     |
-| Fan             | ❌     |
-| Induction       | ❌     |
-| Multi Switch    | ❌     |
-| Wall Socket     | ❌     |
-| Air Conditioner | ❌     |
-| Cooktop         | ❌     |
-| Curtain         | ❌     |
-| Switch          | ❌     |
+## HT HomeService web requests
+
+The following requests were identified in the public HT HomeService web client.
+Routes and available controls can differ in the mobile app and between installations.
+
+### Device control
+
+Device discovery uses `GET /proxy/ctoc/devices`. The web client can filter by `deviceType`
+and request inline statuses with `includeStatus`. The plugin uses unfiltered discovery and
+queries individual device status with `GET /proxy/ctoc/{category}/{id}`.
+`GET /proxy/ctoc/devices/properties` supplies the brightness and temperature ranges.
+Writes use `PUT /proxy/ctoc/{category}/{id}` with a `commandList`.
+
+| Category       | Web control                                                                 | Apple Home coverage                                               |
+| -------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `lights`       | `power`                                                                     | Supported                                                         |
+| `dimmings`     | `power`, `level`                                                            | Supported                                                         |
+| `heaters`      | `power`, `setTemperature`                                                   | Supported                                                         |
+| `aircons`      | `power`, `setTemperature`, `mode` (auto, cool, dehumidify, airwash), `wind` | Power, setpoint, and cool mode. Other modes and wind are unmapped |
+| `fans`         | `power`, `wind`                                                             | Supported                                                         |
+| `wall-sockets` | `power`                                                                     | Supported                                                         |
+| `switches`     | `power` for all-lights-out and release                                      | Supported for `multi_switch`                                      |
+| `gases`        | `power=off`                                                                 | Supported                                                         |
+| `cooktops`     | `power=off`                                                                 | Supported                                                         |
+| `inductions`   | `power=off`                                                                 | Supported                                                         |
+| `curtains`     | `openclose`                                                                 | Supported                                                         |
+| Elevator       | No request identified in the inspected web client                           | Unmapped                                                          |
+
+The web app also loops through individual devices for certain bulk actions. This plugin
+exposes individual accessories and the household's `multi_switch` if advertised.
+
+### Account and apartment services
+
+The existing plugin uses `POST /login`, `GET /proxy/bearer/api/v1/user/danji/household`,
+and `POST /getctoctoken` for an approved household. The other routes observed in the
+web client's request module are outside the HomeKit device platform.
+
+| Web app area                 | Observed requests                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Session and diagnostics      | `POST /isAuthenticated`, `POST /loginWithRefreshToken`, `POST /loginWithCtoCRefreshToken`, `DELETE /logout`, `POST /logger`                                                                                                                                                                                                                       |
+| Profile and verification     | `GET/POST/PUT/DELETE /proxy/bearer/api/v1/user`, `GET /userId`, `GET /duplicate`, `PUT /auth`, `PUT /password`, `PUT /password/reset`, `PUT /password/match` relative to that user path                                                                                                                                                           |
+| Household registration       | `POST/DELETE /proxy/bearer/api/v1/user/danji/household`, `GET /site`, `GET /homepage`, `GET /dong`, `GET /dongho` relative to the user path, plus `POST /addHouseholdWithAdminToken`, `GET /getDongListWithAdminToken`, `GET /getHoListWithAdminToken`                                                                                            |
+| OTP and event subscription   | `GET /request/otpEnabled`, `POST /request/otp`, `POST /request/otp/cert`, `GET/PUT/DELETE /sub/event/key`                                                                                                                                                                                                                                         |
+| Apartment information        | `GET` services and management office details (`sites/services`, `sites/mgmt`), notices (`notices`, `notices/{id}`), and votes (`votes`, `votes/{id}`), and `PUT votes/{id}` under `/proxy/ctoc/`                                                                                                                                                  |
+| Defect reports and community | `GET/POST defect-repair` and `GET/PUT/DELETE defect-repair/{id}`; `GET/POST community-board`, `PUT/DELETE community-board/{id}`, `PUT community-board/{id}/hits`, `GET community-board/{id}/comments`, `POST community-board/comment`, `DELETE community-board/{id}/comment`, `GET bbs/bbsaddfile/{id}`, `DELETE bbsaddfile` under `/proxy/ctoc/` |
+| Parcels, parking, visitors   | `GET parcels` and `parcels/{id}`, `GET parking-control`, `DELETE parking-control/{id}`, `GET security-visitor`, `GET/DELETE security-visitor/{id}` under `/proxy/ctoc/`                                                                                                                                                                           |
+| Energy and fees              | `GET ems/usage`, `GET ems/usage/history`, `GET ems/fee`, `GET/PUT ems/usage/goal`, `GET expense` under `/proxy/ctoc/`                                                                                                                                                                                                                             |
 
 ## License
 

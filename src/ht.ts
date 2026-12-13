@@ -15,6 +15,7 @@ export type DeviceType =
   | 'multi_switch'
   | 'wallsocket'
   | 'light'
+  | 'dimming'
   | 'gas'
   | 'aircon'
   | 'heating'
@@ -27,6 +28,12 @@ export interface Device {
   displayName: string
   deviceType: DeviceType
   deviceLocation: string
+}
+
+export interface WritableRange {
+  writableMin: number
+  writableMax: number
+  step: number
 }
 
 interface HouseholdInfo {
@@ -253,8 +260,38 @@ export class HT {
     return Ok(
       data.deviceList.map((device) => ({
         ...device,
-        displayName: `${device.deviceLocation} ${device.deviceType}`,
+        displayName: `${device.deviceLocation} ${device.deviceType.replaceAll('_', ' ')}`,
       })),
     )
+  }
+
+  private properties?: Promise<Map<string, Record<string, WritableRange>>>
+
+  async getWritableRange(type: DeviceType, command: string): Promise<WritableRange> {
+    this.properties ??= this.fetchProperties().catch((error: unknown) => {
+      this.properties = undefined
+      throw error
+    })
+    const range = (await this.properties).get(type)?.[command]
+    if (
+      !range ||
+      ![range.writableMin, range.writableMax, range.step].every(Number.isFinite) ||
+      range.writableMin >= range.writableMax ||
+      range.step <= 0
+    ) {
+      throw new Error(`Hyundai HT did not report a writable range for ${type}/${command}`)
+    }
+    return range
+  }
+
+  private async fetchProperties(): Promise<Map<string, Record<string, WritableRange>>> {
+    const res = await this.client.get('proxy/ctoc/devices/properties')
+    if (!res.ok) {
+      throw new Error(`Failed to fetch device properties: HTTP ${res.status}`)
+    }
+    const { data } = await res.json<{
+      data: { deviceList: { type: string; properties: Record<string, WritableRange> }[] }
+    }>()
+    return new Map(data.deviceList.map(({ type, properties }) => [type, properties]))
   }
 }
